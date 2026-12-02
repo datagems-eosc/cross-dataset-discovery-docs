@@ -13,3 +13,5 @@ This service lets users search across DataGEMS datasets with natural language. I
 - **API:** Find detailed information on the [API endpoints](./api-overview.md), the [status and error codes](./error-codes.md), and the [OpenAPI specification](./openapi.md).
 - **Setup & Monitoring:** Get instructions on [Deployment](./deployment.md), [Configuration](./configuration.md), [Logging](./logging.md), and [Maintenance](./maintenance.md), and see the [Automations](./automations.md) that build, scan, test and publish the service.
 - **Developer Guides:** Extend the retrieval framework with the [Onboarding guide](./onboarding.md), and see how the service is checked in [Quality Assurance](./qa.md).
+
+For any questions, you can contact the [DataGEMS Help Desk](https://datagems.eu/contact-us/).
