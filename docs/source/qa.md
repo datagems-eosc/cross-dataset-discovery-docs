@@ -46,7 +46,7 @@ The service's functionality is validated through API-level integration tests usi
 
     If the health check fails, the remaining requests are skipped.
 
--   **Coverage:** The suite covers only `GET /health` and `POST /search/`. The other endpoints (`POST /search-ap/`, `POST /corpus-analysis-search/`, the ingestion endpoints, `POST /update-metadata/`, `DELETE /dataset/{dataset_id}`, and the benchmark endpoints) are not tested automatically. The repository has no unit tests.
+-   **Coverage:** The suite covers only `GET /health` and `POST /search/`. The other endpoints (`POST /search-ap/`, `POST /corpus-analysis-search/`, the ingestion endpoints, `POST /update-metadata/`, `POST /dataset/status/`, `DELETE /dataset/{dataset_id}`, and the benchmark endpoints) are not tested automatically. The repository has no unit tests.
 
 ### How to Run Tests
 

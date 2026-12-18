@@ -17,7 +17,7 @@ The main collection is never touched. Benchmark job records are kept in `cdd_ben
 
 | Query set | Data | Judged per | Queries | Main metric |
 | :--- | :--- | :--- | ---: | :--- |
-| `vidore_*` (8 corpora) | ViDoRe v3: reports, manuals, slides (PDF) | page | 14,334 | nDCG@10 |
+| `vidore_*` (8 corpora) | ViDoRe v3: reports, manuals, slides (PDF) | page | 14,514 | nDCG@10 |
 | `irpapers` | IRPAPERS: 166 scientific papers (PDF) | page | 180 | Recall@5 |
 | `t2_finqa`, `t2_convfinqa`, `t2_tatdqa` | T²-RAGBench: financial report pages (JSON, text + tables) | file | 23,088 | MRR@3 |
 | `ottqa` | OTT-QA: 8,891 Wikipedia tables (JSON) | file | 2,214 | Recall@10 |
@@ -30,7 +30,7 @@ The main collection is never touched. Benchmark job records are kept in `cdd_ben
 2. **Evaluate.** Every query goes through the same search code as `POST /search/` (top 100 hits). Each hit is mapped to the page or file it comes from; several chunks of the same page count once. The ranking is compared with the correct pages or files.
 3. **Results.** The scores are averaged per query set, search mode and scope, and kept in the job record.
 
-Ingestion and evaluation run in the background: the call returns a `job_id` at once, and the job is followed with `GET /benchmarks/jobs/{job_id}`. Only one benchmark job runs at a time; starting another returns `409`. An evaluation fails if any dataset it needs has not been ingested.
+Ingestion and evaluation run in the background: the call returns a `job_id` at once, and the job is followed with `GET /benchmarks/jobs/{job_id}`. Only one benchmark job runs at a time; starting another returns `409` (`BENCHMARK_JOB_RUNNING`). An evaluation fails if any dataset it needs has not been ingested.
 
 As with `POST /ingest/`, each ingested dataset records `items_submitted`, `items_indexed` and `points_in_qdrant`; if they differ, the dataset is marked `failed`.
 
@@ -50,9 +50,9 @@ All require a privileged role (`dg_admin`, `dg_system` or `dg_dataset-curator`).
 | `POST /benchmarks/evaluate/` | Run and score queries. Body: `{"name", "query_sets", "search_modes", "scopes"}`, all optional (default: every query set, all 3 modes, `pooled`). Returns `202` with the `job_id`. |
 | `GET /benchmarks/jobs/{job_id}` | Status, progress and outcome of a job. |
 | `GET /benchmarks/results/` | The latest evaluations side by side. Options: `last` (default `5`, maximum `50`), `metric` (e.g. `recall@10`; default: each query set's main metric). |
-| `DELETE /benchmarks/data/` | Drop the benchmark collection. Job records and results are kept. Refused with `409` while a job is running. |
+| `DELETE /benchmarks/data/` | Drop the benchmark collection. Job records and results are kept. Refused with `409` (`BENCHMARK_JOB_RUNNING`) while a job is running. |
 
-Unknown dataset or query set keys are rejected with `400`, and an unreadable benchmark manifest with `503`.
+Unknown dataset or query set keys are rejected with `400` (`BENCHMARK_UNKNOWN_KEYS`, listing the known keys in `context`), an unknown job id with `404` (`BENCHMARK_JOB_NOT_FOUND`), and an unreadable benchmark manifest with `503` (`BENCHMARK_DATA_UNAVAILABLE`). If the job record cannot be saved, the job is not started and the request fails with `503` (`BENCHMARK_JOBS_UNAVAILABLE`). See [Status & Error Codes](./error-codes.md#benchmarks).
 
 ## Running an Evaluation
 

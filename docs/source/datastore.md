@@ -81,7 +81,7 @@ During an ingestion, Qdrant's vector index building (HNSW) is paused for the col
 
 ### Ingestion Jobs Collection
 
-Each ingestion job is stored as one point with no vectors. Its payload is the job record returned by `GET /ingest/{job_id}`. The collection has payload indexes on `status`, `dataset_id` and `started_at`, used to filter and sort `GET /ingest/`.
+Each ingestion job is stored as one point with no vectors. Its payload is the job record returned by `GET /ingest/{job_id}`. The collection has payload indexes on `status`, `dataset_id` and `started_at`, used to filter and sort `GET /ingest/` and to find the latest job of each dataset for `POST /dataset/status/`.
 
 ### Benchmark Collections
 

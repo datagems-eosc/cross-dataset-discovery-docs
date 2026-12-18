@@ -43,9 +43,11 @@ The *Default* column is the value used when the variable is not set.
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `OIDC_ISSUER_URL` | Base URL of the OIDC identity provider. Tokens must be issued by it, and its public keys are used to verify them. | `https://datagems-dev.scayle.es/oauth/realms/dev` |
+| `OIDC_ISSUER_URL` | Base URL of the OIDC identity provider. Tokens must be issued by it, and its public keys are used to verify them. | none (required) |
 | `OIDC_AUDIENCE` | The audience (`aud`) tokens must be issued for. | `cross-dataset-discovery-api` |
-| `GATEWAY_API_URL` | Base URL of the DataGEMS Gateway, queried for the caller's dataset grants. | `https://datagems-dev.scayle.es/gw` |
+| `GATEWAY_API_URL` | Base URL of the DataGEMS Gateway, queried for the caller's dataset grants. | none (required) |
+
+`OIDC_ISSUER_URL` and `GATEWAY_API_URL` differ per environment, so they have no default. If either is not set, the service does not start, unless `DEV_MODE` is `true` (see [Runtime](#runtime)).
 
 ### Search Infrastructure
 
@@ -85,6 +87,7 @@ The `/benchmarks/...` endpoints (see [Evaluation](./evaluation.md)) exist only w
 - **`bedrock`:** Amazon Bedrock.
 
 `LLM_PROVIDER` lists the providers in order of preference. Each LLM call goes to the first provider; if that call fails, the next provider is tried, and so on. If all providers fail, the endpoint falls back to a plain search (see [API Overview](./api-overview.md#corpus-analysis-search)).
+
 | Variable | Description | Default |
 | :--- | :--- | :--- |
 | `LLM_PROVIDER` | Comma-separated list of LLM providers (`scayle`, `bedrock`), in order of preference. | `scayle,bedrock` |
@@ -104,8 +107,7 @@ The `/benchmarks/...` endpoints (see [Evaluation](./evaluation.md)) exist only w
 | `ROOT_PATH` | Path prefix under which the API is served behind the reverse proxy. Used to build correct links in `/swagger` and `/redoc`. | empty |
 | `CHUNK_TOKENIZER_PATH` | Path to the `BAAI/bge-m3` `tokenizer.json` used for token-based chunking during ingestion. If not set, the tokenizer is downloaded from Hugging Face. The Docker image includes the file and sets this variable. | not set |
 | `FASTEMBED_CACHE_PATH` | Directory with the cached FastEmbed `Qdrant/bm25` model used for sparse (BM25) vectors. The Docker image includes the model and sets this variable. | FastEmbed default |
-
-`DEV_MODE` also exists in the settings, but it has no effect on the API. In particular, it does **not** disable authentication.
+| `DEV_MODE` | For local runs only. If `true`, the service starts even when `OIDC_ISSUER_URL` or `GATEWAY_API_URL` is not set. It does **not** disable authentication: without `OIDC_ISSUER_URL`, protected endpoints fail with `424` (`AUTH_PROVIDER_ERROR`). Leave it unset in deployments. | `false` |
 
 ## Fixed Settings
 

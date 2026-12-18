@@ -68,8 +68,8 @@ sequenceDiagram
         A->>O: Fetch public keys (then cached)
     end
     A->>A: Validate JWT and roles
-    opt Caller has no privileged role
-        A->>G: Query dg_ds-browse grants
+    opt Caller is not dg_admin or dg_system
+        A->>G: Query dg_ds-search / dg_ds-power-search grants
         G-->>A: Authorized dataset IDs
     end
     opt sparse or hybrid
@@ -81,14 +81,14 @@ sequenceDiagram
     end
     A->>Q: Query with vector(s) and dataset_id filter
     Q-->>A: Top-k points (RRF in hybrid mode)
-    A->>A: Drop results from unauthorized datasets
+    A->>A: Check results against authorized datasets
     A-->>C: 200 results + query_time
 ```
 
 *A POST /search/ request.*
 
-1. **Auth:** The Security Layer validates the JWT and checks the caller's roles. Unless the caller has a privileged role, it fetches the IDs of the datasets the caller may browse from the DataGEMS Gateway.
-2. **Filter:** If the request has `dataset_ids`, they are intersected with the authorized datasets and passed to Qdrant as a `dataset_id` filter.
+1. **Auth:** The Security Layer validates the JWT and checks the caller's roles. Unless the caller has `dg_admin` or `dg_system`, it fetches the IDs of the datasets the caller may search from the DataGEMS Gateway. If the Gateway fails, the request fails with `424` (see [Gateway Failures](./security.md#gateway-failures)).
+2. **Filter:** The datasets to search are passed to Qdrant as a `dataset_id` filter: the caller's authorized datasets, intersected with the request's `dataset_ids` if it has any. For `dg_admin` and `dg_system`, only the request's `dataset_ids`, if any, are passed.
 3. **Vector Generation:**
     *   **Sparse mode:** The API computes a BM25 sparse vector locally.
     *   **Dense mode:** The API sends the query text to **TEI** to get a dense vector.
@@ -97,7 +97,7 @@ sequenceDiagram
     *   **Sparse:** Searches the sparse vectors. Qdrant applies IDF weighting.
     *   **Dense:** Searches the binary-quantized dense vectors, fetching twice as many candidates as needed and rescoring them with the full vectors.
     *   **Hybrid:** Runs both searches, then merges them with RRF.
-5. **Response:** Results from datasets the caller is not authorized for are removed, and the rest are returned with their scores.
+5. **Response:** The results are checked once more against the authorized datasets, and returned with their scores.
 
 `POST /search-ap/` runs the same flow, reading its arguments from an analytical pattern and writing the results back into it.
 
@@ -171,5 +171,7 @@ sequenceDiagram
 The client polls `GET /ingest/{job_id}` for progress. If the service restarts while a job is running, the job is marked `interrupted` at the next start.
 
 `POST /update-metadata/` re-indexes only a dataset's dataset-level items (today, its description) from its profile, synchronously. Qdrant points get random ids, so the old items are found by their payload: they have the dataset's `dataset_id` but neither `file_object_id` nor `original_filename`. The new items are uploaded first, then the old ones are deleted. The points indexed from the dataset's files are left as they are.
+
+`POST /dataset/status/` reads, for each requested dataset, its latest ingestion job record and the number of its points in Qdrant, and derives from them whether the dataset can be searched.
 
 `DELETE /dataset/{dataset_id}` removes all points with that `dataset_id` from Qdrant.

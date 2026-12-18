@@ -9,7 +9,9 @@ CDD="https://<host>/cross-dataset-discovery"
 TOKEN="<access token>"
 ```
 
-Ingesting and deleting a dataset require the corresponding grant on that dataset (`dg_ds-edit` or `dg_ds-delete`), or a privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`). Maintenance across many datasets is easiest with a privileged service account. See [Security](./security.md).
+Ingesting a dataset requires a `dg_ds-edit` grant on it, or a privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`). Deleting a dataset requires a `dg_ds-delete` grant on it, or `dg_admin` or `dg_system`. Maintenance across many datasets is easiest with a `dg_system` service account. See [Security](./security.md).
+
+When a request fails, the response's `code` says why (see [Status & Error Codes](./error-codes.md)), and its `correlationId` leads to the details in the logs (see [Logging](./logging.md#error-responses)).
 
 ## Checking Service Health
 
@@ -17,7 +19,17 @@ Ingesting and deleting a dataset require the corresponding grant on that dataset
 curl "$CDD/health"
 ```
 
-A `200` response means the service is up and can reach Qdrant and the embedding service (TEI). A `424` response names the failing component in `message.source`. See [Status & Error Codes](./error-codes.md#failed-dependency-errors).
+A `200` response means the service is up and can reach Qdrant and the embedding service (TEI). A `503` response names the failed check in `code`: `SEARCH_NOT_INITIALIZED` (restart the service), `INDEX_UNAVAILABLE` (Qdrant) or `EMBEDDINGS_UNAVAILABLE` (TEI). See [Status & Error Codes](./error-codes.md#failed-dependencies).
+
+## Checking Whether Datasets Are Indexed
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"dataset_ids": ["<dataset_id>", "<dataset_id>"]}' \
+  "$CDD/dataset/status/"
+```
+
+Each dataset is reported as `available`, `indexing`, `failed`, `interrupted` or `not_indexed`, with the number of its indexed items. Up to 100 datasets can be checked at once. See [Check Dataset Status](./api-overview.md#check-dataset-status) for what each status means and what to do.
 
 ## Adding a Dataset to the Index
 
@@ -48,7 +60,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   "$CDD/update-metadata/?path_to_profile=/s3/path/to/profile.json"
 ```
 
-This replaces only the dataset-level items, takes a second or two, and keeps the dataset fully searchable while it runs. A `404` response means the dataset is not indexed yet; ingest it first.
+This replaces only the dataset-level items, takes a second or two, and keeps the dataset fully searchable while it runs. A `404` response (`DATASET_NOT_INDEXED`) means the dataset is not indexed yet; ingest it first.
 
 ## Removing a Dataset from the Index
 
@@ -56,7 +68,7 @@ This replaces only the dataset-level items, takes a second or two, and keeps the
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$CDD/dataset/<dataset_id>"
 ```
 
-This removes the dataset's indexed content only; the dataset itself is not touched. A `404` response means the dataset was not in the index.
+This removes the dataset's indexed content only; the dataset itself is not touched. A `404` response (`DATASET_NOT_INDEXED`) means the dataset was not in the index.
 
 ## Following Ingestion Jobs
 
@@ -85,7 +97,7 @@ curl -H "Authorization: Bearer $TOKEN" "$CDD/ingest/?dataset_id=<dataset_id>"
 
 ## Recovering from Failed or Interrupted Jobs
 
-- **`failed`:** The job stopped with an error, given in the job's `error` field. Fix the cause, for example a missing file or an unreachable database, then re-ingest the dataset with `replace=true`.
+- **`failed`:** The job stopped with an error. The job's `error` field gives only a short reason; find the full error in the logs by searching for the `job_id` (see [Logging](./logging.md#ingestion-jobs)). Fix the cause, for example a missing file or an unreachable database, then re-ingest the dataset with `replace=true`.
 - **`interrupted`:** The service restarted, for example during a deployment or after a crash, before the job finished. The dataset may be partially indexed. Re-ingest it with `replace=true`.
 
 In both cases, `replace=true` is needed to remove any content the failed job had already indexed.

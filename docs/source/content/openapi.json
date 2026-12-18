@@ -360,7 +360,7 @@
       "CorpusSearchRequest": {
         "properties": {
           "dataset_ids": {
-            "description": "Dataset UUIDs to restrict the search to. Intersected with the datasets the caller may browse. Must not be an empty list.",
+            "description": "Dataset UUIDs to restrict the search to. Intersected with the datasets the caller may search. Must not be an empty list.",
             "items": {
               "type": "string"
             },
@@ -416,6 +416,75 @@
         ],
         "type": "object"
       },
+      "DatasetStatus": {
+        "description": "`available`: indexed and searchable. `indexing`: an ingestion job is pending or running. `failed` / `interrupted`: the latest ingestion did not finish, so the dataset may be partially indexed; re-run it with `replace=true`. `not_indexed`: the index holds no content for the dataset.",
+        "enum": [
+          "available",
+          "indexing",
+          "failed",
+          "interrupted",
+          "not_indexed"
+        ],
+        "type": "string"
+      },
+      "DatasetStatusRequest": {
+        "properties": {
+          "dataset_ids": {
+            "description": "The dataset identifiers (UUIDs) to check. Duplicates are ignored.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "dataset_ids"
+        ],
+        "type": "object"
+      },
+      "DatasetStatusResponse": {
+        "properties": {
+          "datasets": {
+            "description": "One entry per requested dataset, in the order requested.",
+            "items": {
+              "$ref": "#/components/schemas/DatasetStatusResult"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "datasets"
+        ],
+        "type": "object"
+      },
+      "DatasetStatusResult": {
+        "properties": {
+          "available": {
+            "description": "True if the dataset is fully indexed and can be searched.",
+            "type": "boolean"
+          },
+          "dataset_id": {
+            "description": "The dataset UUID.",
+            "type": "string"
+          },
+          "points_indexed": {
+            "description": "Number of items currently indexed for the dataset.",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DatasetStatus"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "available",
+          "status",
+          "points_indexed"
+        ],
+        "type": "object"
+      },
       "DeleteDatasetResponse": {
         "properties": {
           "dataset_id": {
@@ -433,56 +502,120 @@
         ],
         "type": "object"
       },
-      "ErrorResponse": {
+      "ErrorCause": {
+        "description": "An error of a service that this one called. An error in the common format is copied, with `statusCode` added; otherwise `code` is `UPSTREAM_ERROR` and the response is not copied.",
         "properties": {
           "code": {
-            "description": "The HTTP status code.",
-            "example": 403,
-            "type": "integer"
+            "description": "The error code of the failed service (it may be a number), or `UPSTREAM_ERROR`.",
+            "example": "UPSTREAM_ERROR",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
           },
-          "error": {
-            "description": "A human-readable error message.",
-            "example": "User does not have permission to edit this dataset.",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "FailedDependencyMessage": {
-        "properties": {
-          "correlationId": {
-            "nullable": true,
-            "type": "string"
-          },
-          "payload": {
-            "nullable": true,
+          "context": {
+            "additionalProperties": true,
             "type": "object"
           },
-          "source": {
-            "description": "The failing component: `SearchComponent`, `Qdrant`, `TEI` or `IngestionJobStore`.",
-            "type": "string"
-          },
-          "statusCode": {
-            "description": "The status code reported by (or for) the downstream service.",
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "FailedDependencyResponse": {
-        "properties": {
-          "code": {
-            "example": 104,
-            "type": "integer"
-          },
-          "error": {
-            "example": "error communicating with underpinning service",
+          "correlationId": {
             "type": "string"
           },
           "message": {
-            "$ref": "#/components/schemas/FailedDependencyMessage"
+            "example": "The qdrant service returned an error with status code 503.",
+            "type": "string"
+          },
+          "source": {
+            "description": "The failed service: `dg-app-api` (the Gateway), `dg-aai` (the identity provider), `qdrant` (the vector database) or `tei` (the embedding service), or the source named in its own error.",
+            "example": "qdrant",
+            "type": "string"
+          },
+          "statusCode": {
+            "description": "The HTTP status of the failed service's response. Absent if it did not answer.",
+            "example": 503,
+            "type": "integer"
+          },
+          "visibility": {
+            "enum": [
+              "user",
+              "system"
+            ],
+            "type": "string"
           }
         },
+        "required": [
+          "source",
+          "code",
+          "visibility",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "description": "The body of every 4XX and 5XX response, in the error format shared by all DataGEMS services.",
+        "properties": {
+          "causes": {
+            "description": "The errors of the services this one called, closest first. The last one is the initial cause. Present only when another service failed.",
+            "items": {
+              "$ref": "#/components/schemas/ErrorCause"
+            },
+            "type": "array"
+          },
+          "code": {
+            "description": "Stable error code. Use it, not the message, to handle specific errors. The codes are listed on the Status & Error Codes page.",
+            "example": "DATASET_NOT_INDEXED",
+            "type": "string"
+          },
+          "context": {
+            "additionalProperties": true,
+            "description": "Details that help to handle the error; each code has its own. For invalid requests, `errors` lists each invalid field with its problem.",
+            "example": {
+              "datasetId": "1b6d0c1e-3f5a-4c2b-9a8e-2f1d7c6b5a4e"
+            },
+            "type": "object"
+          },
+          "correlationId": {
+            "description": "Identifies the request in the logs: the request's `x-tracking-correlation` header, or a new ID. Also returned in that header.",
+            "example": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+            "type": "string"
+          },
+          "error": {
+            "deprecated": true,
+            "description": "Same as `message`. Kept for clients of the earlier format.",
+            "example": "The dataset is not in the search index.",
+            "type": "string"
+          },
+          "message": {
+            "description": "What went wrong. The wording may change.",
+            "example": "The dataset is not in the search index.",
+            "type": "string"
+          },
+          "source": {
+            "description": "The service that produced the error.",
+            "example": "cross-dataset-discovery",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "`user` if the message is written for end users and can be shown as it is; `system` if it is meant for integrators and operators.",
+            "enum": [
+              "user",
+              "system"
+            ],
+            "example": "user",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "code",
+          "visibility",
+          "message",
+          "correlationId",
+          "error"
+        ],
         "type": "object"
       },
       "IngestResponse": {
@@ -524,7 +657,7 @@
             "type": "integer"
           },
           "error": {
-            "description": "The failure reason (set when the job fails or is interrupted).",
+            "description": "A short reason, set when the job fails or is interrupted. It never contains internal details: the full error of a failed job is in the service logs, under the `job_id`.",
             "nullable": true,
             "type": "string"
           },
@@ -603,7 +736,7 @@
       "SearchRequest": {
         "properties": {
           "dataset_ids": {
-            "description": "Dataset UUIDs to restrict the search to. Intersected with the datasets the caller may browse. Must not be an empty list.",
+            "description": "Dataset UUIDs to restrict the search to. Intersected with the datasets the caller may search. Must not be an empty list.",
             "items": {
               "type": "string"
             },
@@ -685,40 +818,6 @@
           "deleted_count"
         ],
         "type": "object"
-      },
-      "ValidationErrorDetail": {
-        "properties": {
-          "Key": {
-            "description": "Location of the invalid field, e.g. `body.dataset_ids`.",
-            "type": "string"
-          },
-          "Value": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "ValidationErrorResponse": {
-        "properties": {
-          "code": {
-            "example": 102,
-            "type": "integer"
-          },
-          "error": {
-            "example": "Validation Error",
-            "type": "string"
-          },
-          "message": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationErrorDetail"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -786,42 +885,191 @@
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token has no privileged role."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has no privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`)."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROUTE_NOT_FOUND": {
+                    "summary": "ROUTE_NOT_FOUND",
+                    "value": {
+                      "code": "ROUTE_NOT_FOUND",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The requested endpoint does not exist.",
+                      "message": "The requested endpoint does not exist.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Benchmarking is not enabled on this deployment."
+            "description": "Not Found. `ROUTE_NOT_FOUND`: benchmarking is not enabled on this deployment."
           },
           "409": {
             "content": {
               "application/json": {
+                "examples": {
+                  "BENCHMARK_JOB_RUNNING": {
+                    "summary": "BENCHMARK_JOB_RUNNING",
+                    "value": {
+                      "code": "BENCHMARK_JOB_RUNNING",
+                      "context": {
+                        "jobId": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Benchmark job 7c9e6679-7425-40de-944b-e07fc1f90ae7 is still running.",
+                      "message": "Benchmark job 7c9e6679-7425-40de-944b-e07fc1f90ae7 is still running.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Another benchmark job is still running. Only one runs at a time."
+            "description": "Conflict. `BENCHMARK_JOB_RUNNING`: a benchmark job, in `context.jobId`, is still running."
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed."
           }
         },
         "security": [
@@ -863,69 +1111,253 @@
           "400": {
             "content": {
               "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/ErrorResponse"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                "examples": {
+                  "BENCHMARK_UNKNOWN_KEYS": {
+                    "summary": "BENCHMARK_UNKNOWN_KEYS",
+                    "value": {
+                      "code": "BENCHMARK_UNKNOWN_KEYS",
+                      "context": {
+                        "known": [
+                          "irpapers",
+                          "ottqa"
+                        ],
+                        "unknown": [
+                          "ottqa_x"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Unknown query sets: ['ottqa_x']. Known: ['irpapers', 'ottqa'].",
+                      "message": "Unknown query sets: ['ottqa_x']. Known: ['irpapers', 'ottqa'].",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
                     }
-                  ]
+                  },
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "body.search_modes",
+                            "message": "List should have at least 1 item after validation, not 0"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unknown dataset or query set key, or an invalid request body."
+            "description": "Bad Request. `BENCHMARK_UNKNOWN_KEYS`: unknown query set keys; `context` lists the `unknown` and the `known` ones. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token has no privileged role."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has no privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`)."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROUTE_NOT_FOUND": {
+                    "summary": "ROUTE_NOT_FOUND",
+                    "value": {
+                      "code": "ROUTE_NOT_FOUND",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The requested endpoint does not exist.",
+                      "message": "The requested endpoint does not exist.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Benchmarking is not enabled on this deployment."
+            "description": "Not Found. `ROUTE_NOT_FOUND`: benchmarking is not enabled on this deployment."
           },
           "409": {
             "content": {
               "application/json": {
+                "examples": {
+                  "BENCHMARK_JOB_RUNNING": {
+                    "summary": "BENCHMARK_JOB_RUNNING",
+                    "value": {
+                      "code": "BENCHMARK_JOB_RUNNING",
+                      "context": {
+                        "jobId": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Benchmark job 7c9e6679-7425-40de-944b-e07fc1f90ae7 is still running.",
+                      "message": "Benchmark job 7c9e6679-7425-40de-944b-e07fc1f90ae7 is still running.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Another benchmark job is still running. Only one runs at a time."
+            "description": "Conflict. `BENCHMARK_JOB_RUNNING`: another benchmark job, in `context.jobId`, is still running. Only one runs at a time."
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
           },
           "503": {
             "content": {
               "application/json": {
+                "examples": {
+                  "BENCHMARK_DATA_UNAVAILABLE": {
+                    "summary": "BENCHMARK_DATA_UNAVAILABLE",
+                    "value": {
+                      "code": "BENCHMARK_DATA_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The benchmark manifest cannot be read.",
+                      "message": "The benchmark manifest cannot be read.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "BENCHMARK_JOBS_UNAVAILABLE": {
+                    "summary": "BENCHMARK_JOBS_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "BENCHMARK_JOBS_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The benchmark job could not be recorded.",
+                      "message": "The benchmark job could not be recorded.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "The benchmark manifest under `BENCHMARK_ROOT` cannot be read, or the job record cannot be saved."
+            "description": "Service Unavailable. `BENCHMARK_DATA_UNAVAILABLE`: the benchmark manifest under `BENCHMARK_ROOT` cannot be read. `BENCHMARK_JOBS_UNAVAILABLE`: the job could not be recorded, so it has not started."
           }
         },
         "security": [
@@ -967,69 +1399,253 @@
           "400": {
             "content": {
               "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/ErrorResponse"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                "examples": {
+                  "BENCHMARK_UNKNOWN_KEYS": {
+                    "summary": "BENCHMARK_UNKNOWN_KEYS",
+                    "value": {
+                      "code": "BENCHMARK_UNKNOWN_KEYS",
+                      "context": {
+                        "known": [
+                          "irpapers",
+                          "ottqa"
+                        ],
+                        "unknown": [
+                          "vidore_x"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Unknown datasets: ['vidore_x']. Known: ['irpapers', 'ottqa'].",
+                      "message": "Unknown datasets: ['vidore_x']. Known: ['irpapers', 'ottqa'].",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
                     }
-                  ]
+                  },
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "body.replace",
+                            "message": "Input should be a valid boolean"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unknown dataset or query set key, or an invalid request body."
+            "description": "Bad Request. `BENCHMARK_UNKNOWN_KEYS`: unknown dataset keys; `context` lists the `unknown` and the `known` ones. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token has no privileged role."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has no privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`)."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROUTE_NOT_FOUND": {
+                    "summary": "ROUTE_NOT_FOUND",
+                    "value": {
+                      "code": "ROUTE_NOT_FOUND",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The requested endpoint does not exist.",
+                      "message": "The requested endpoint does not exist.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Benchmarking is not enabled on this deployment."
+            "description": "Not Found. `ROUTE_NOT_FOUND`: benchmarking is not enabled on this deployment."
           },
           "409": {
             "content": {
               "application/json": {
+                "examples": {
+                  "BENCHMARK_JOB_RUNNING": {
+                    "summary": "BENCHMARK_JOB_RUNNING",
+                    "value": {
+                      "code": "BENCHMARK_JOB_RUNNING",
+                      "context": {
+                        "jobId": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Benchmark job 7c9e6679-7425-40de-944b-e07fc1f90ae7 is still running.",
+                      "message": "Benchmark job 7c9e6679-7425-40de-944b-e07fc1f90ae7 is still running.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Another benchmark job is still running. Only one runs at a time."
+            "description": "Conflict. `BENCHMARK_JOB_RUNNING`: another benchmark job, in `context.jobId`, is still running. Only one runs at a time."
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
           },
           "503": {
             "content": {
               "application/json": {
+                "examples": {
+                  "BENCHMARK_DATA_UNAVAILABLE": {
+                    "summary": "BENCHMARK_DATA_UNAVAILABLE",
+                    "value": {
+                      "code": "BENCHMARK_DATA_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The benchmark manifest cannot be read.",
+                      "message": "The benchmark manifest cannot be read.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "BENCHMARK_JOBS_UNAVAILABLE": {
+                    "summary": "BENCHMARK_JOBS_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "BENCHMARK_JOBS_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The benchmark job could not be recorded.",
+                      "message": "The benchmark job could not be recorded.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "The benchmark manifest under `BENCHMARK_ROOT` cannot be read, or the job record cannot be saved."
+            "description": "Service Unavailable. `BENCHMARK_DATA_UNAVAILABLE`: the benchmark manifest under `BENCHMARK_ROOT` cannot be read. `BENCHMARK_JOBS_UNAVAILABLE`: the job could not be recorded, so it has not started."
           }
         },
         "security": [
@@ -1072,32 +1688,179 @@
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token has no privileged role."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has no privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`)."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "BENCHMARK_JOB_NOT_FOUND": {
+                    "summary": "BENCHMARK_JOB_NOT_FOUND",
+                    "value": {
+                      "code": "BENCHMARK_JOB_NOT_FOUND",
+                      "context": {
+                        "jobId": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "There is no benchmark job with this id.",
+                      "message": "There is no benchmark job with this id.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "ROUTE_NOT_FOUND": {
+                    "summary": "ROUTE_NOT_FOUND",
+                    "value": {
+                      "code": "ROUTE_NOT_FOUND",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The requested endpoint does not exist.",
+                      "message": "The requested endpoint does not exist.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "No benchmark job with this id, or benchmarking is not enabled on this deployment."
+            "description": "Not Found. `BENCHMARK_JOB_NOT_FOUND`: no benchmark job has this id. `ROUTE_NOT_FOUND`: benchmarking is not enabled on this deployment."
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed."
           }
         },
         "security": [
@@ -1152,42 +1915,196 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "query.last",
+                            "message": "Input should be less than or equal to 50"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "`last` is out of range."
+            "description": "Bad Request. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them. For example, `last` is out of range."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token has no privileged role."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has no privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`)."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROUTE_NOT_FOUND": {
+                    "summary": "ROUTE_NOT_FOUND",
+                    "value": {
+                      "code": "ROUTE_NOT_FOUND",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The requested endpoint does not exist.",
+                      "message": "The requested endpoint does not exist.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Benchmarking is not enabled on this deployment."
+            "description": "Not Found. `ROUTE_NOT_FOUND`: benchmarking is not enabled on this deployment."
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed."
           }
         },
         "security": [
@@ -1229,52 +2146,225 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "body.query",
+                            "message": "Field required"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error - the request body or parameters are malformed."
+            "description": "Bad Request. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token lacks the `user` / `dg_user` role (or a privileged role)."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role."
           },
           "424": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
-                }
-              }
-            },
-            "description": "Failed Dependency - the search component failed to initialize at startup. The failing component is named in `message.source`."
-          },
-          "500": {
-            "content": {
-              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Internal Server Error - unexpected failure, including Qdrant or TEI failing during the search. The `error` text contains the underlying exception."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "EMBEDDINGS_UNAVAILABLE": {
+                    "summary": "EMBEDDINGS_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The tei service did not return a usable response.",
+                          "source": "tei",
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "EMBEDDINGS_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The embedding service could not process the request.",
+                      "message": "The embedding service could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed. `EMBEDDINGS_UNAVAILABLE`: the embedding service (TEI) failed (not used by `sparse` searches)."
           }
         },
         "security": [
@@ -1288,9 +2378,284 @@
         ]
       }
     },
+    "/dataset/status/": {
+      "post": {
+        "description": "Reports, for each requested dataset, whether it is indexed and can be searched. The status is decided from the dataset's latest ingestion job first: `indexing` while it is pending or running, `failed` or `interrupted` if it did not finish. Otherwise the dataset is `not_indexed` if it has no indexed content, and `available` if it has (also when it has no ingestion job, because it was indexed before jobs were recorded). A dataset that is not in the index is reported as `not_indexed`, not as an error. The caller needs a `dg_ds-browse` grant on every requested dataset, or a privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`); if any grant is missing, the whole request is rejected.",
+        "operationId": "get_dataset_statuses_dataset_status__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetStatusResponse"
+                }
+              }
+            },
+            "description": "The status of each requested dataset."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "body.dataset_ids",
+                            "message": "List should have at least 1 item after validation, not 0"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "DATASET_FORBIDDEN": {
+                    "summary": "DATASET_FORBIDDEN",
+                    "value": {
+                      "code": "DATASET_FORBIDDEN",
+                      "context": {
+                        "requiredGrant": "dg_ds-browse"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You do not have permission to view the status of these datasets: 1b6d0c1e-3f5a-4c2b-9a8e-2f1d7c6b5a4e.",
+                      "message": "You do not have permission to view the status of these datasets: 1b6d0c1e-3f5a-4c2b-9a8e-2f1d7c6b5a4e.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  },
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role. `DATASET_FORBIDDEN`: no `dg_ds-browse` grant on some of the requested datasets, which the message lists."
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Failed to read the dataset's indexed points.",
+                      "message": "Failed to read the dataset's indexed points.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "JOB_STORE_UNAVAILABLE": {
+                    "summary": "JOB_STORE_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "JOB_STORE_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Failed to read ingestion jobs.",
+                      "message": "Failed to read ingestion jobs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `JOB_STORE_UNAVAILABLE`: the ingestion job records could not be read or saved. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed."
+          }
+        },
+        "security": [
+          {
+            "OAuth2Bearer": []
+          }
+        ],
+        "summary": "Check Dataset Status",
+        "tags": [
+          "Ingestion"
+        ]
+      }
+    },
     "/dataset/{dataset_id}": {
       "delete": {
-        "description": "Removes all indexed points of a dataset. The caller needs a `dg_ds-delete` grant on the dataset or a privileged role. The source data is not touched.",
+        "description": "Removes all indexed points of a dataset. The caller needs a `dg_ds-delete` grant on the dataset, or the `dg_admin` or `dg_system` role (`dg_dataset-curator` alone is not enough). The source data is not touched.",
         "operationId": "delete_dataset_dataset__dataset_id__delete",
         "parameters": [
           {
@@ -1317,52 +2682,215 @@
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "DATASET_FORBIDDEN": {
+                    "summary": "DATASET_FORBIDDEN",
+                    "value": {
+                      "code": "DATASET_FORBIDDEN",
+                      "context": {
+                        "requiredGrant": "dg_ds-delete"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You do not have permission to delete this dataset.",
+                      "message": "You do not have permission to delete this dataset.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  },
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - missing required role, or no `dg_ds-delete` grant on this dataset."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role. `DATASET_FORBIDDEN`: no `dg_ds-delete` grant on this dataset."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "DATASET_NOT_INDEXED": {
+                    "summary": "DATASET_NOT_INDEXED",
+                    "value": {
+                      "code": "DATASET_NOT_INDEXED",
+                      "context": {
+                        "datasetId": "1b6d0c1e-3f5a-4c2b-9a8e-2f1d7c6b5a4e"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The dataset is not in the search index.",
+                      "message": "The dataset is not in the search index.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "The dataset is not in the index."
+            "description": "Not Found. `DATASET_NOT_INDEXED`: the dataset is not in the index."
           },
           "424": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
-                }
-              }
-            },
-            "description": "Failed Dependency - the search component failed to initialize at startup. The failing component is named in `message.source`."
-          },
-          "500": {
-            "content": {
-              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Internal Server Error - unexpected failure, including Qdrant failing during the deletion."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed."
           }
         },
         "security": [
@@ -1378,7 +2906,7 @@
     },
     "/health": {
       "get": {
-        "description": "Checks that the search component is initialized and that Qdrant and the TEI embedding service are reachable. Used as the Kubernetes readiness probe. No authentication required.",
+        "description": "Checks that the search component is initialized and that Qdrant and the TEI embedding service are reachable. Used as the Kubernetes readiness probe. No authentication required. If a check fails, it returns `503` with the code of the failed check.",
         "operationId": "health_check_health_get",
         "responses": {
           "200": {
@@ -1391,15 +2919,67 @@
             },
             "description": "All dependencies are healthy."
           },
-          "424": {
+          "503": {
             "content": {
               "application/json": {
+                "examples": {
+                  "EMBEDDINGS_UNAVAILABLE": {
+                    "summary": "EMBEDDINGS_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The tei service returned an error with status code 503.",
+                          "source": "tei",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "EMBEDDINGS_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The embedding service is unreachable.",
+                      "message": "The embedding service is unreachable.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service did not return a usable response.",
+                          "source": "qdrant",
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index is unreachable.",
+                      "message": "The search index is unreachable.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Failed Dependency - Qdrant or TEI is unreachable, or the search component failed to initialize at startup. The failing component is named in `message.source`."
+            "description": "Service Unavailable. The code names the failed check: `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `INDEX_UNAVAILABLE`: Qdrant is unreachable. `EMBEDDINGS_UNAVAILABLE`: TEI is unreachable. For the last two, `causes` names the service."
           }
         },
         "summary": "Health Check",
@@ -1464,42 +3044,220 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "query.limit",
+                            "message": "Input should be greater than or equal to 1"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error - the request body or parameters are malformed."
+            "description": "Bad Request. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "DATASET_FORBIDDEN": {
+                    "summary": "DATASET_FORBIDDEN",
+                    "value": {
+                      "code": "DATASET_FORBIDDEN",
+                      "context": {
+                        "requiredGrant": "dg_ds-edit"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You do not have permission to view the ingestion jobs of this dataset.",
+                      "message": "You do not have permission to view the ingestion jobs of this dataset.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  },
+                  "DATASET_ID_REQUIRED": {
+                    "summary": "DATASET_ID_REQUIRED",
+                    "value": {
+                      "code": "DATASET_ID_REQUIRED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Listing jobs across datasets requires a privileged role; pass dataset_id to list the jobs of one dataset.",
+                      "message": "Listing jobs across datasets requires a privileged role; pass dataset_id to list the jobs of one dataset.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - missing required role; or no `dataset_id` given without a privileged role; or no `dg_ds-edit` grant on `dataset_id`."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role. `DATASET_ID_REQUIRED`: no `dataset_id` given, without a privileged role. `DATASET_FORBIDDEN`: no `dg_ds-edit` grant on `dataset_id`."
           },
           "424": {
             "content": {
               "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Failed Dependency - the ingestion job store is unavailable. The failing component is named in `message.source`."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "JOB_STORE_UNAVAILABLE": {
+                    "summary": "JOB_STORE_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "JOB_STORE_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Failed to read ingestion jobs.",
+                      "message": "Failed to read ingestion jobs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `JOB_STORE_UNAVAILABLE`: the ingestion job records could not be read or saved."
           }
         },
         "security": [
@@ -1513,7 +3271,7 @@
         ]
       },
       "post": {
-        "description": "Indexes a dataset described by a dataset profile (JSON) that the service reads from `path_to_profile` (a path on the service's mounted storage, e.g. `/s3/...`). The caller needs a `dg_ds-edit` grant on the profile's `@id` or a privileged role. Ingestion runs as a background job: the endpoint returns `202` with a `job_id` to poll via `GET /ingest/{job_id}`. The job record is saved before the job starts; if it cannot be saved, the request fails with `424`. If the dataset is already indexed and `replace` is false, nothing is done and `200` with status `skipped` is returned.",
+        "description": "Indexes a dataset described by a dataset profile (JSON) that the service reads from `path_to_profile` (a path on the service's mounted storage, e.g. `/s3/...`). The caller needs a `dg_ds-edit` grant on the profile's `@id` or a privileged role. Ingestion runs as a background job: the endpoint returns `202` with a `job_id` to poll via `GET /ingest/{job_id}`. The job record is saved before the job starts; if it cannot be saved, the request fails with `503` (`JOB_STORE_UNAVAILABLE`). If the dataset is already indexed and `replace` is false, nothing is done and `200` with status `skipped` is returned.",
         "operationId": "ingest_dataset_ingest__post",
         "parameters": [
           {
@@ -1560,52 +3318,262 @@
           "400": {
             "content": {
               "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/ErrorResponse"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                "examples": {
+                  "PROFILE_INVALID": {
+                    "summary": "PROFILE_INVALID",
+                    "value": {
+                      "code": "PROFILE_INVALID",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The dataset profile must have an '@id'.",
+                      "message": "The dataset profile must have an '@id'.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
                     }
-                  ]
+                  },
+                  "PROFILE_UNREADABLE": {
+                    "summary": "PROFILE_UNREADABLE",
+                    "value": {
+                      "code": "PROFILE_UNREADABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The dataset profile does not exist or is not a readable JSON file.",
+                      "message": "The dataset profile does not exist or is not a readable JSON file.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "query.path_to_profile",
+                            "message": "Field required"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "The profile could not be read or has no `@id`, or a parameter is invalid."
+            "description": "Bad Request. `PROFILE_UNREADABLE`: the profile does not exist or is not a JSON file. `PROFILE_INVALID`: the profile has no `@id`. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "DATASET_FORBIDDEN": {
+                    "summary": "DATASET_FORBIDDEN",
+                    "value": {
+                      "code": "DATASET_FORBIDDEN",
+                      "context": {
+                        "requiredGrant": "dg_ds-edit"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You do not have permission to edit this dataset.",
+                      "message": "You do not have permission to edit this dataset.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  },
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - missing required role, or no `dg_ds-edit` grant on this dataset."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role. `DATASET_FORBIDDEN`: no `dg_ds-edit` grant on this dataset."
           },
           "424": {
             "content": {
               "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Failed Dependency - the search component failed to initialize at startup, or the job record could not be saved. The failing component is named in `message.source`."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
           },
           "500": {
-            "description": "Internal Server Error - Qdrant failed while checking whether the dataset is already indexed (plain-text body)."
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "JOB_STORE_UNAVAILABLE": {
+                    "summary": "JOB_STORE_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "JOB_STORE_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Failed to record the ingestion job.",
+                      "message": "Failed to record the ingestion job.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed. `JOB_STORE_UNAVAILABLE`: the ingestion job records could not be read or saved. No job has been started."
           }
         },
         "security": [
@@ -1648,42 +3616,204 @@
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "DATASET_FORBIDDEN": {
+                    "summary": "DATASET_FORBIDDEN",
+                    "value": {
+                      "code": "DATASET_FORBIDDEN",
+                      "context": {
+                        "requiredGrant": "dg_ds-edit"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You do not have permission to view this ingestion job.",
+                      "message": "You do not have permission to view this ingestion job.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  },
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - missing required role, or no `dg_ds-edit` grant on the job's dataset."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role. `DATASET_FORBIDDEN`: no `dg_ds-edit` grant on the job's dataset."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "INGESTION_JOB_NOT_FOUND": {
+                    "summary": "INGESTION_JOB_NOT_FOUND",
+                    "value": {
+                      "code": "INGESTION_JOB_NOT_FOUND",
+                      "context": {
+                        "jobId": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "There is no ingestion job with this id.",
+                      "message": "There is no ingestion job with this id.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "No job with this id."
+            "description": "Not Found. `INGESTION_JOB_NOT_FOUND`: no ingestion job has this id."
           },
           "424": {
             "content": {
               "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Failed Dependency - the ingestion job store is unavailable. The failing component is named in `message.source`."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "JOB_STORE_UNAVAILABLE": {
+                    "summary": "JOB_STORE_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "JOB_STORE_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Failed to read the ingestion job.",
+                      "message": "Failed to read the ingestion job.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `JOB_STORE_UNAVAILABLE`: the ingestion job records could not be read or saved."
           }
         },
         "security": [
@@ -1699,7 +3829,7 @@
     },
     "/search-ap/": {
       "post": {
-        "description": "Same search as `POST /search/`, but the request and response are DataGEMS analytical patterns. The search arguments are read from the `properties` of the node labelled `CDD_Operator`. In the response, any nodes previously connected as outputs of the operator are removed; one `sc:Dataset` node is added per result dataset and one `cr:FileObject` node per result object, with an `output` edge from the operator and a `distribution` edge from the dataset to each object. The full search response is merged into the pattern's `metadata`. A pattern without a `CDD_Operator` node, without `query`, or with invalid optional arguments results in a 500 error.",
+        "description": "Same search as `POST /search/`, but the request and response are DataGEMS analytical patterns. The search arguments are read from the `properties` of the node labelled `CDD_Operator`. In the response, any nodes previously connected as outputs of the operator are removed; one `sc:Dataset` node is added per result dataset and one `cr:FileObject` node per result object, with an `output` edge from the operator and a `distribution` edge from the dataset to each object. The full search response is merged into the pattern's `metadata`. A malformed pattern, a pattern without a `CDD_Operator` node, or one whose operator properties are not valid search arguments (for example, without `query`) is rejected with `400` (`INVALID_ANALYTICAL_PATTERN`).",
         "operationId": "perform_search_from_ap_search_ap__post",
         "requestBody": {
           "content": {
@@ -1725,45 +3855,244 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "INVALID_ANALYTICAL_PATTERN": {
+                    "summary": "INVALID_ANALYTICAL_PATTERN",
+                    "value": {
+                      "code": "INVALID_ANALYTICAL_PATTERN",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "properties.query",
+                            "message": "Field required"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The properties of the 'CDD_Operator' node are not valid search arguments.",
+                      "message": "The properties of the 'CDD_Operator' node are not valid search arguments.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "body",
+                            "message": "Input should be a valid dictionary"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error - the request body or parameters are malformed."
+            "description": "Bad Request. `INVALID_ANALYTICAL_PATTERN`: the pattern is malformed, has no `CDD_Operator` node, or that node's properties are not valid search arguments (listed in `context.errors`, e.g. `properties.k`). `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token lacks the `user` / `dg_user` role (or a privileged role)."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role."
           },
           "424": {
             "content": {
               "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Failed Dependency - the search component failed to initialize at startup. The failing component is named in `message.source`."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
           },
           "500": {
-            "description": "Internal Server Error - malformed analytical pattern, or an unexpected failure (including Qdrant or TEI failing during the search). Plain-text body for a malformed pattern."
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "EMBEDDINGS_UNAVAILABLE": {
+                    "summary": "EMBEDDINGS_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The tei service did not return a usable response.",
+                          "source": "tei",
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "EMBEDDINGS_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The embedding service could not process the request.",
+                      "message": "The embedding service could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed. `EMBEDDINGS_UNAVAILABLE`: the embedding service (TEI) failed (not used by `sparse` searches)."
           }
         },
         "security": [
@@ -1779,7 +4108,7 @@
     },
     "/search/": {
       "post": {
-        "description": "Submits a natural language query and returns a ranked list of relevant results. The search can be restricted to `dataset_ids`; this list is intersected with the datasets the caller holds a `dg_ds-browse` grant on, and results from any other dataset are always dropped. Callers with a privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`) are not filtered. If none of the requested datasets are permitted, an empty result list is returned.",
+        "description": "Submits a natural language query and returns a ranked list of relevant results. Only the datasets the caller holds a `dg_ds-search` or `dg_ds-power-search` grant on are searched, intersected with `dataset_ids` if given; if none are left, an empty result list is returned. Callers with `dg_admin` or `dg_system` are not filtered. If the Gateway cannot provide the caller's grants, the request fails with `424`.",
         "operationId": "perform_search_search__post",
         "requestBody": {
           "content": {
@@ -1805,52 +4134,225 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "body.k",
+                            "message": "Input should be less than or equal to 100"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error - the request body or parameters are malformed."
+            "description": "Bad Request. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - the token lacks the `user` / `dg_user` role (or a privileged role)."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role."
           },
           "424": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
-                }
-              }
-            },
-            "description": "Failed Dependency - the search component failed to initialize at startup. The failing component is named in `message.source`."
-          },
-          "500": {
-            "content": {
-              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Internal Server Error - unexpected failure, including Qdrant or TEI failing during the search. The `error` text contains the underlying exception."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "EMBEDDINGS_UNAVAILABLE": {
+                    "summary": "EMBEDDINGS_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The tei service did not return a usable response.",
+                          "source": "tei",
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "EMBEDDINGS_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The embedding service could not process the request.",
+                      "message": "The embedding service could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed. `EMBEDDINGS_UNAVAILABLE`: the embedding service (TEI) failed (not used by `sparse` searches)."
           }
         },
         "security": [
@@ -1893,69 +4395,287 @@
           "400": {
             "content": {
               "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/ErrorResponse"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                "examples": {
+                  "PROFILE_INVALID": {
+                    "summary": "PROFILE_INVALID",
+                    "value": {
+                      "code": "PROFILE_INVALID",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The dataset profile must have a non-empty 'description'.",
+                      "message": "The dataset profile must have a non-empty 'description'.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
                     }
-                  ]
+                  },
+                  "PROFILE_UNREADABLE": {
+                    "summary": "PROFILE_UNREADABLE",
+                    "value": {
+                      "code": "PROFILE_UNREADABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The dataset profile does not exist or is not a readable JSON file.",
+                      "message": "The dataset profile does not exist or is not a readable JSON file.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "VALIDATION_ERROR": {
+                    "summary": "VALIDATION_ERROR",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "context": {
+                        "errors": [
+                          {
+                            "field": "query.path_to_profile",
+                            "message": "Field required"
+                          }
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The request is not valid.",
+                      "message": "The request is not valid.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "The profile could not be read, has no `@id`, or has no non-empty `description`; or a parameter is invalid."
+            "description": "Bad Request. `PROFILE_UNREADABLE`: the profile does not exist or is not a JSON file. `PROFILE_INVALID`: the profile has no `@id` or no non-empty `description`. `VALIDATION_ERROR`: the request body or parameters are not valid; `context.errors` lists them."
           },
           "401": {
             "content": {
               "application/json": {
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "summary": "UNAUTHENTICATED",
+                    "value": {
+                      "code": "UNAUTHENTICATED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "message": "You are not signed in or your session has expired. Please sign in and try again.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Unauthorized - missing, expired or invalid JWT."
+            "description": "Unauthorized. `UNAUTHENTICATED`: the access token is missing, expired or not valid."
           },
           "403": {
             "content": {
               "application/json": {
+                "examples": {
+                  "DATASET_FORBIDDEN": {
+                    "summary": "DATASET_FORBIDDEN",
+                    "value": {
+                      "code": "DATASET_FORBIDDEN",
+                      "context": {
+                        "requiredGrant": "dg_ds-edit"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "You do not have permission to edit this dataset.",
+                      "message": "You do not have permission to edit this dataset.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  },
+                  "ROLE_REQUIRED": {
+                    "summary": "ROLE_REQUIRED",
+                    "value": {
+                      "code": "ROLE_REQUIRED",
+                      "context": {
+                        "requiredRoles": [
+                          "dg_admin",
+                          "dg_dataset-curator",
+                          "dg_system",
+                          "dg_user"
+                        ]
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "Your account does not have a role that allows this action.",
+                      "message": "Your account does not have a role that allows this action.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Forbidden - missing required role, or no `dg_ds-edit` grant on this dataset."
+            "description": "Forbidden. `ROLE_REQUIRED`: the token has neither `dg_user` nor a privileged role. `DATASET_FORBIDDEN`: no `dg_ds-edit` grant on this dataset."
           },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "DATASET_NOT_INDEXED": {
+                    "summary": "DATASET_NOT_INDEXED",
+                    "value": {
+                      "code": "DATASET_NOT_INDEXED",
+                      "context": {
+                        "datasetId": "1b6d0c1e-3f5a-4c2b-9a8e-2f1d7c6b5a4e"
+                      },
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The dataset is not in the search index.",
+                      "message": "The dataset is not in the search index.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "user"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "The dataset is not in the index. Ingest it with `POST /ingest/` first."
+            "description": "Not Found. `DATASET_NOT_INDEXED`: the dataset is not in the index. Ingest it with `POST /ingest/` first."
           },
           "424": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FailedDependencyResponse"
-                }
-              }
-            },
-            "description": "Failed Dependency - the search component failed to initialize at startup. The failing component is named in `message.source`."
-          },
-          "500": {
-            "content": {
-              "application/json": {
+                "examples": {
+                  "AUTH_PROVIDER_ERROR": {
+                    "summary": "AUTH_PROVIDER_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The dg-aai service returned an error with status code 503.",
+                          "source": "dg-aai",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "AUTH_PROVIDER_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The access token could not be checked because the authentication service failed.",
+                      "message": "The access token could not be checked because the authentication service failed.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "GATEWAY_ERROR": {
+                    "summary": "GATEWAY_ERROR",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": 100,
+                          "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                          "message": "an unexpected system error occured",
+                          "source": "dg-app-api",
+                          "statusCode": 500,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "GATEWAY_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The caller's dataset permissions could not be retrieved.",
+                      "message": "The caller's dataset permissions could not be retrieved.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Internal Server Error - Qdrant or the embedding service (TEI) failed while the metadata was being replaced."
+            "description": "Failed Dependency. `AUTH_PROVIDER_ERROR`: the identity provider failed, so the token could not be checked. `GATEWAY_ERROR`: the caller's dataset grants could not be retrieved from the Gateway; see `causes`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "code": "INTERNAL_ERROR",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "An unexpected error occurred. The details are in the service logs.",
+                      "message": "An unexpected error occurred. The details are in the service logs.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error. `INTERNAL_ERROR`: an unexpected error occurred. The details are in the logs, under the `correlationId`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "EMBEDDINGS_UNAVAILABLE": {
+                    "summary": "EMBEDDINGS_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The tei service did not return a usable response.",
+                          "source": "tei",
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "EMBEDDINGS_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The embedding service could not process the request.",
+                      "message": "The embedding service could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "INDEX_UNAVAILABLE": {
+                    "summary": "INDEX_UNAVAILABLE",
+                    "value": {
+                      "causes": [
+                        {
+                          "code": "UPSTREAM_ERROR",
+                          "message": "The qdrant service returned an error with status code 503.",
+                          "source": "qdrant",
+                          "statusCode": 503,
+                          "visibility": "system"
+                        }
+                      ],
+                      "code": "INDEX_UNAVAILABLE",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search index could not process the request.",
+                      "message": "The search index could not process the request.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  },
+                  "SEARCH_NOT_INITIALIZED": {
+                    "summary": "SEARCH_NOT_INITIALIZED",
+                    "value": {
+                      "code": "SEARCH_NOT_INITIALIZED",
+                      "correlationId": "4f0c2a8e-5b1d-4e7a-9c3f-6d2b8a1e0f47",
+                      "error": "The search component failed to start with the service.",
+                      "message": "The search component failed to start with the service.",
+                      "source": "cross-dataset-discovery",
+                      "visibility": "system"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable. `SEARCH_NOT_INITIALIZED`: the search component failed when the service started. `INDEX_UNAVAILABLE`: the vector database (Qdrant) failed. `EMBEDDINGS_UNAVAILABLE`: the embedding service (TEI) failed (not used by `sparse` searches)."
           }
         },
         "security": [
