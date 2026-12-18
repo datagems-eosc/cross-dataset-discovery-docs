@@ -10,19 +10,20 @@ The running service also serves its own interactive documentation at `/swagger` 
 
 ### Authentication
 
-All endpoints except `GET /` and `GET /health` require a valid JWT Bearer token in the `Authorization` header. The token must carry the `user` or `dg_user` role, or a privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`). Each endpoint additionally checks dataset-level grants, as listed below. See [Security](./security.md) for details.
+All endpoints except `GET /` and `GET /health` require a valid JWT Bearer token in the `Authorization` header. The token must carry the `dg_user` role, or a privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`). Each endpoint additionally checks dataset-level grants, as listed below. See [Security](./security.md) for details.
 
 ### Endpoints at a Glance
 
 | Method | Path | Purpose | Dataset grant required |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/search/` | Search the index | `dg_ds-browse` (results are filtered) |
-| `POST` | `/search-ap/` | Search, using an analytical pattern as request and response | `dg_ds-browse` (results are filtered) |
-| `POST` | `/corpus-analysis-search/` | LLM-assisted search for text passages | `dg_ds-browse` (results are filtered) |
+| `POST` | `/search/` | Search the index | `dg_ds-search` or `dg_ds-power-search` (results are filtered) |
+| `POST` | `/search-ap/` | Search, using an analytical pattern as request and response | `dg_ds-search` or `dg_ds-power-search` (results are filtered) |
+| `POST` | `/corpus-analysis-search/` | LLM-assisted search for text passages | `dg_ds-search` or `dg_ds-power-search` (results are filtered) |
 | `POST` | `/ingest/` | Index a dataset from its profile (background job) | `dg_ds-edit` |
 | `POST` | `/update-metadata/` | Re-index an indexed dataset's metadata from its profile, without its files | `dg_ds-edit` |
 | `GET` | `/ingest/` | List ingestion jobs | `dg_ds-edit` on the `dataset_id` filter (privileged roles can list all) |
 | `GET` | `/ingest/{job_id}` | Get the status of an ingestion job | `dg_ds-edit` |
+| `POST` | `/dataset/status/` | Check whether datasets are indexed and can be searched | `dg_ds-browse` on every requested dataset |
 | `DELETE` | `/dataset/{dataset_id}` | Remove a dataset from the index | `dg_ds-delete` |
 | `GET` | `/` | Liveness check | none (no authentication) |
 | `GET` | `/health` | Readiness check of the service and its dependencies | none (no authentication) |
@@ -32,7 +33,9 @@ All endpoints except `GET /` and `GET /health` require a valid JWT Bearer token 
 | `GET` | `/benchmarks/results/` | Compare the latest evaluations | privileged role only (dev only) |
 | `DELETE` | `/benchmarks/data/` | Drop the benchmark collection | privileged role only (dev only) |
 
-Callers with a privileged role bypass all dataset grant checks.
+Callers with `dg_admin` or `dg_system` skip all dataset grant checks. Callers with `dg_dataset-curator` skip them for ingestion, metadata updates, ingestion jobs and dataset status, but not for searching or deleting. See [Privileged Roles](./security.md#privileged-roles).
+
+If an endpoint needs the caller's grants and the DataGEMS Gateway cannot provide them, the request fails with `424` (`GATEWAY_ERROR`).
 
 The `/benchmarks/...` endpoints exist only where benchmarking is enabled (dev only); elsewhere they return `404`. They work on a separate Qdrant collection and never touch the main index. They are described in [Evaluation](./evaluation.md).
 
@@ -61,7 +64,7 @@ Performs a search query against the indexed datasets.
 
 * `query`: Required. The natural language query.
 * `k`: Optional. Number of results to return, between 1 and 100 (default `5`).
-* `dataset_ids`: Optional. Restricts the search to these datasets. The list is intersected with the datasets the user may browse; if nothing remains, an empty result list is returned. Must not be an empty list.
+* `dataset_ids`: Optional. Restricts the search to these datasets. The list is intersected with the datasets the user may search; if nothing remains, an empty result list is returned. Must not be an empty list.
 * `search_mode`: Optional. Can be `"sparse"` (default), `"dense"`, or `"hybrid"`.
 
 * **Response Body (Success):**
@@ -84,7 +87,7 @@ Performs a search query against the indexed datasets.
 * `object_id`: The file object the result comes from. For dataset-level results (such as the dataset description), this is the same as `dataset_id`.
 * `similarity`: BM25 score, cosine similarity, or RRF score, depending on `search_mode`.
 
-Results from datasets the user is not authorized to browse are always removed, whether or not `dataset_ids` was given.
+Only the datasets the user may search (`dg_ds-search` or `dg_ds-power-search` grant) are searched, whether or not `dataset_ids` was given. See [Search Filtering](./security.md#search-filtering).
 
 ### Search via Analytical Pattern
 
@@ -137,7 +140,7 @@ Results from datasets the user is not authorized to browse are always removed, w
 }
 ```
 
-A pattern without a `CDD_Operator` node, without a `query`, or with invalid optional arguments results in a `500 Internal Server Error`.
+A malformed pattern, a pattern without a `CDD_Operator` node, or one whose `CDD_Operator` properties are not valid search arguments (for example, no `query`) is rejected with `400` (`INVALID_ANALYTICAL_PATTERN`). For invalid properties, `context.errors` lists them, with field names such as `properties.k`.
 
 ### Corpus Analysis Search
 
@@ -241,7 +244,7 @@ The profile must contain the dataset `@id` and `description`, plus the list of `
 }
 ```
 
-If the profile cannot be read or has no `@id`, the request fails immediately with `400`. If `description` is missing, the job fails.
+If the profile cannot be read, the request fails immediately with `400` (`PROFILE_UNREADABLE`); if it has no `@id`, with `400` (`PROFILE_INVALID`). If `description` is missing, the job fails.
 
 Each file is handled according to its `original_format`. All chunking is done by the service itself: text is split into token-based chunks with the `BAAI/bge-m3` tokenizer, and the profile only supplies the text (for PDFs) or points to the file.
 
@@ -277,7 +280,7 @@ Files with any other format are skipped (logged as a warning).
 
 * `deleted_count`: Number of previously indexed dataset-level items that were replaced.
 
-The request fails with `400` if the profile cannot be read, has no `@id`, or has no non-empty `description`, and with `404` if the dataset is not in the index.
+The request fails with `400` if the profile cannot be read (`PROFILE_UNREADABLE`) or has no `@id` or no non-empty `description` (`PROFILE_INVALID`), and with `404` (`DATASET_NOT_INDEXED`) if the dataset is not in the index.
 
 ### Get Ingestion Job Status
 
@@ -329,14 +332,14 @@ stateDiagram-v2
 * `items_indexed`: Number of points this job wrote to Qdrant. Set when the job completes; normally equal to `items_submitted`.
 * `points_in_qdrant`: Total number of the dataset's points in Qdrant after the job. After a fresh or `replace=true` ingestion it should equal `items_indexed`. A mismatch means points were lost, or another job wrote to the same dataset at the same time.
 * `deleted_count`: Number of previously indexed points removed (set only when `replace=true`).
-* `error`: The failure reason (set only when the job fails or is interrupted).
+* `error`: A short reason, set only when the job fails or is interrupted. It never contains internal details; the full error of a failed job is in the logs, under the `job_id` (see [Logging](./logging.md#ingestion-jobs)).
 
 Job records are stored in Qdrant (in their own collection), so they survive service restarts.
 
 ### List Ingestion Jobs
 
 * **Endpoint:** `GET /ingest/?status={status}&dataset_id={dataset_id}&limit={n}`
-* **Description:** Lists ingestion jobs, newest first. Callers with a privileged role can list all jobs. Other callers must pass `dataset_id` and hold a `dg_ds-edit` grant on that dataset; otherwise the request is rejected with `403`.
+* **Description:** Lists ingestion jobs, newest first. Callers with a privileged role can list all jobs. Other callers must pass `dataset_id` (otherwise `403`, `DATASET_ID_REQUIRED`) and hold a `dg_ds-edit` grant on that dataset (otherwise `403`, `DATASET_FORBIDDEN`).
 * **Query Parameters:**
     * `status`: Optional. Only return jobs with this status (`pending`, `running`, `completed`, `failed`, or `interrupted`).
     * `dataset_id`: Optional for privileged callers, required for everyone else. Only return jobs for this dataset.
@@ -356,10 +359,66 @@ Job records are stored in Qdrant (in their own collection), so they survive serv
 }
 ```
 
+### Check Dataset Status
+
+* **Endpoint:** `POST /dataset/status/`
+* **Description:** Reports, for each requested dataset, whether it is indexed and can be searched. A dataset that is not in the index is reported as `not_indexed`, not as an error.
+
+    The caller needs a `dg_ds-browse` grant on every requested dataset, or a privileged role (`dg_admin`, `dg_system`, `dg_dataset-curator`). If the grant is missing on any of them, the whole request is rejected with `403` (`DATASET_FORBIDDEN`), and the message lists those datasets.
+* **Request Body:**
+
+```json
+{
+  "dataset_ids": [
+    "uuid-of-dataset-1",
+    "uuid-of-dataset-2"
+  ]
+}
+```
+
+* `dataset_ids`: Required. Between 1 and 100 dataset IDs. Duplicates are ignored.
+
+* **Response Body (Success):** One entry per requested dataset, in the order requested:
+
+```json
+{
+  "datasets": [
+    {
+      "dataset_id": "uuid-of-dataset-1",
+      "available": true,
+      "status": "available",
+      "points_indexed": 12345
+    },
+    {
+      "dataset_id": "uuid-of-dataset-2",
+      "available": false,
+      "status": "indexing",
+      "points_indexed": 512
+    }
+  ]
+}
+```
+
+* `available`: `true` only when `status` is `available`.
+* `points_indexed`: Number of items currently indexed for the dataset.
+* `status`: Decided from the dataset's latest ingestion job first, then from its indexed items:
+
+| `status` | When | What to do |
+| :--- | :--- | :--- |
+| `indexing` | The latest ingestion job is `pending` or `running`. The dataset may be only partly indexed. | Wait for the job to finish. |
+| `failed` | The latest ingestion job failed. The dataset may be partly indexed. | Fix the cause, then re-ingest it with `replace=true`. |
+| `interrupted` | The latest ingestion job was interrupted by a service restart. The dataset may be partly indexed. | Re-ingest it with `replace=true`. |
+| `not_indexed` | The index holds no content for the dataset. | Ingest it with `POST /ingest/`. |
+| `available` | The dataset has indexed content, and its latest ingestion job, if any, completed. | Nothing: it can be searched. |
+
+A dataset with indexed content but no ingestion job, because it was indexed before jobs were recorded, is `available`.
+
+If the job records or the index cannot be read, the request fails with `503` (`JOB_STORE_UNAVAILABLE` or `INDEX_UNAVAILABLE`); the service does not guess the status from the indexed items alone.
+
 ### Delete a Dataset
 
 * **Endpoint:** `DELETE /dataset/{dataset_id}`
-* **Description:** Removes all of a dataset's indexed content. The source data is not touched. The caller needs a `dg_ds-delete` grant on the dataset, or a privileged role.
+* **Description:** Removes all of a dataset's indexed content. The source data is not touched. The caller needs a `dg_ds-delete` grant on the dataset, or the `dg_admin` or `dg_system` role. `dg_dataset-curator` alone is not enough.
 * **Response Body (Success):**
 
 ```json
@@ -369,7 +428,7 @@ Job records are stored in Qdrant (in their own collection), so they survive serv
 }
 ```
 
-If the dataset is not in the index, the endpoint returns `404`.
+If the dataset is not in the index, the endpoint returns `404` (`DATASET_NOT_INDEXED`).
 
 ---
 
@@ -401,7 +460,7 @@ The endpoints exist only where benchmarking is enabled (dev only) and require a 
 Verifies the operational status of the API and its dependencies.
 
 * **Endpoint:** `GET /health`
-* **Description:** Checks that the search component is initialized and that Qdrant and the TEI embedding service are reachable. Used as the Kubernetes readiness probe. No authentication required. If a check fails, it returns `424 Failed Dependency` naming the failing component.
+* **Description:** Checks that the search component is initialized and that Qdrant and the TEI embedding service are reachable. Used as the Kubernetes readiness probe. No authentication required. If a check fails, it returns `503 Service Unavailable` with the code of the failed check: `SEARCH_NOT_INITIALIZED`, `INDEX_UNAVAILABLE` (Qdrant) or `EMBEDDINGS_UNAVAILABLE` (TEI). For the last two, `causes` names the service and, if it answered, its status code.
 * **Response Body (Success):**
 
 ```json

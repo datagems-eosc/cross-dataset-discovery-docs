@@ -5,7 +5,7 @@ Welcome to the documentation for the **Cross-Dataset Discovery Service**.
 This service lets users search across DataGEMS datasets with natural language. It provides an API to:
 
 - **Search** the indexed content of all datasets a user has access to, using keyword (BM25), semantic, or hybrid search, optionally assisted by an LLM.
-- **Ingest** datasets into the search index from their dataset profiles, and **remove** them again.
+- **Ingest** datasets into the search index from their dataset profiles, **check** whether they are indexed and can be searched, and **remove** them again.
 
 ## How to Use This Documentation
 
